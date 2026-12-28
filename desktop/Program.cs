@@ -14,14 +14,20 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("简图 SciPlot")]
 [assembly: AssemblyDescription("本地科研绘图与数据处理工作台")]
 [assembly: AssemblyProduct("SciPlot")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyVersion("3.0.0.0")]
+[assembly: AssemblyFileVersion("3.0.0.0")]
 
 namespace SciPlot.Desktop
 {
     internal static class Program
     {
-        internal const string WindowTitle = "简图 SciPlot · 科研绘图与数据处理";
+#if PERSONAL
+        internal const string WindowTitle = "简图 SciPlot 3.0 · 论文版";
+        internal const string Edition = "Paper-v3";
+#else
+        internal const string WindowTitle = "简图 SciPlot 3.0 · 科研绘图与数据处理";
+        internal const string Edition = "Desktop-v3";
+#endif
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr FindWindow(string className, string windowName);
@@ -34,7 +40,7 @@ namespace SciPlot.Desktop
         private static void Main()
         {
             bool firstInstance;
-            using (Mutex instance = new Mutex(true, "Local\\SciPlot.Desktop.Main", out firstInstance))
+            using (Mutex instance = new Mutex(true, "Local\\SciPlot.Desktop.Main." + Edition, out firstInstance))
             {
                 if (!firstInstance)
                 {
@@ -71,6 +77,7 @@ namespace SciPlot.Desktop
         private readonly Label loading;
         private readonly string applicationFolder;
         private bool closing;
+        private string lastSaveFolder;
 
         internal MainWindow()
         {
@@ -82,7 +89,7 @@ namespace SciPlot.Desktop
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Microsoft YaHei UI", 9F);
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            applicationFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SciPlot");
+            applicationFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SciPlot", Program.Edition);
 
             browser = new WebView2();
             browser.Dock = DockStyle.Fill;
@@ -132,6 +139,34 @@ namespace SciPlot.Desktop
                 core.Settings.IsZoomControlEnabled = true;
                 core.Settings.AreDefaultContextMenusEnabled = true;
                 core.Settings.AreDevToolsEnabled = true;
+                core.Settings.AreHostObjectsAllowed = false;
+#if PERSONAL
+                // Only explicitly generated single-plot projects beside the private build.
+                // Never map the album directory as a navigable web origin.
+                string album = Path.GetFullPath(Path.Combine(Application.StartupPath, "..", "论文图册_本机专用", "单图"));
+                if (Directory.Exists(album) && (File.GetAttributes(album) & FileAttributes.ReparsePoint) == 0)
+                {
+                    await core.AddScriptToExecuteOnDocumentCreatedAsync("if(location.origin==='https://sciplot.local')window.__sciPlotLocalAlbum=true;");
+                    if (closing) return;
+                    core.WebMessageReceived += async delegate(object sender, CoreWebView2WebMessageReceivedEventArgs args)
+                    {
+                        if (args.Source != "https://sciplot.local/index.html" || core.Source != args.Source) return;
+                        string request;
+                        try { request = args.TryGetWebMessageAsString(); } catch { return; }
+                        if (String.IsNullOrEmpty(request) || request.Length > 300) return;
+                        string[] parts = request.Split('\n');
+                        int serial;
+                        if (parts.Length != 3 || parts[0] != "read-album" || !Int32.TryParse(parts[1], out serial)) return;
+                        string payload = "";
+                        try { payload = await Task.Run(() => ReadAlbumProject(album, parts[2])); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                        catch (ArgumentException) { }
+                        if (!closing && !IsDisposed && core.Source == "https://sciplot.local/index.html")
+                            core.PostWebMessageAsString("album-result\n" + serial.ToString() + "\n" + payload);
+                    };
+                }
+#endif
                 core.SetVirtualHostNameToFolderMapping("sciplot.local", contentFolder, CoreWebView2HostResourceAccessKind.DenyCors);
                 core.NavigationStarting += HandleNavigation;
                 core.NewWindowRequested += HandleNewWindow;
@@ -168,6 +203,19 @@ namespace SciPlot.Desktop
                 if (!closing) ShowStartupError("绘图工作台启动失败。请确认应用文件完整、用户目录可写，并已安装 Microsoft Edge WebView2 Runtime。\n\n" + error.Message, false);
             }
         }
+
+#if PERSONAL
+        internal static string ReadAlbumProject(string directory, string name)
+        {
+            if (String.IsNullOrWhiteSpace(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                !name.StartsWith("图", StringComparison.Ordinal) || !name.EndsWith(".sciplot.json", StringComparison.Ordinal) ||
+                name != Path.GetFileName(name)) return "";
+            string path = Path.Combine(directory, name);
+            var file = new FileInfo(path);
+            if (!file.Exists || file.Length > 25 * 1024 * 1024 || (file.Attributes & FileAttributes.ReparsePoint) != 0) return "";
+            return File.ReadAllText(path, Encoding.UTF8);
+        }
+#endif
 
         private void ShowStartupError(string message, bool missingRuntime)
         {
@@ -220,15 +268,19 @@ namespace SciPlot.Desktop
                     {
                         dialog.Title = "保存简图文件";
                         dialog.FileName = Path.GetFileName(args.ResultFilePath);
-                        dialog.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                        dialog.InitialDirectory = Directory.Exists(lastSaveFolder) ? lastSaveFolder : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                        dialog.RestoreDirectory = true;
                         dialog.OverwritePrompt = true;
                         dialog.AddExtension = true;
                         string extension = Path.GetExtension(dialog.FileName).ToLowerInvariant();
                         dialog.Filter = extension == ".png" ? "PNG 图片 (*.png)|*.png|所有文件 (*.*)|*.*" :
                             extension == ".svg" ? "SVG 矢量图 (*.svg)|*.svg|所有文件 (*.*)|*.*" :
+                            extension == ".tif" || extension == ".tiff" ? "TIFF 图片 (*.tif)|*.tif;*.tiff|所有文件 (*.*)|*.*" :
+                            extension == ".zip" ? "ZIP 压缩包 (*.zip)|*.zip|所有文件 (*.*)|*.*" :
                             extension == ".csv" ? "CSV 数据 (*.csv)|*.csv|所有文件 (*.*)|*.*" :
                             extension == ".json" ? "JSON 项目 (*.json)|*.json|所有文件 (*.*)|*.*" : "所有文件 (*.*)|*.*";
                         if (dialog.ShowDialog(this) != DialogResult.OK) { args.Cancel = true; return; }
+                        lastSaveFolder = Path.GetDirectoryName(dialog.FileName);
                         args.ResultFilePath = dialog.FileName;
                         args.Handled = true;
                     }

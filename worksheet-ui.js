@@ -64,6 +64,7 @@ export function applyWorksheetPaste(dataset,matrix,startRow,startColumn,selectio
   const rowCount=Math.max(dataset.rows.length,startRow+values.length),columnCount=Math.max(dataset.columns.length,startColumn+values[0].length);
   if(rowCount>MAX_ROWS||columnCount>MAX_COLUMNS)throw new Error('粘贴后将超过 50,000 行或 100 列，请缩小粘贴范围。');
   const next=copy(dataset);
+  if(startColumn===0)delete next.timeOrigin;
   while(next.columns.length<columnCount)next.columns.push(uniqueName(next.columns,`列 ${next.columns.length+1}`));
   next.rows=Array.from({length:rowCount},(_,r)=>Array.from({length:columnCount},(_,c)=>next.rows[r]?.[c]??null));
   values.forEach((row,r)=>row.forEach((value,c)=>{next.rows[startRow+r][startColumn+c]=value;}));
@@ -78,7 +79,7 @@ function fallbackSeries(dataset) {
 export function deleteWorksheetColumn(value,column) {
   if(value.dataset.columns.length<=2)throw new Error('至少需要保留两列数据。');
   if(!Number.isInteger(column)||column<0||column>=value.dataset.columns.length)throw new Error('请选择有效的数据列。');
-  const next=copy(value);next.dataset.columns.splice(column,1);next.dataset.rows.forEach(row=>row.splice(column,1));
+  const next=copy(value);if(column===0)delete next.dataset.timeOrigin;next.dataset.columns.splice(column,1);next.dataset.rows.forEach(row=>row.splice(column,1));
   let removedSeries=0,clearedErrorReferences=0;
   next.series=next.series.filter(series=>{if(series.xColumn===column||series.yColumn===column){removedSeries++;return false;}return true;});
   for(const series of next.series){
@@ -150,6 +151,7 @@ function commitVisibleEdits() {
   if(names.some(n=>!n||n.length>120)||new Set(names).size!==names.length)throw new Error('列名不能为空、重复或超过 120 个字符。');
   names.forEach((name,c)=>{const old=draft.dataset.columns[c];if(name!==old){for(const series of draft.series)if(series.yColumn===c&&series.name===old)series.name=name;view.dirty=true;}});
   draft.dataset.columns=names;
+  if(changes.some(v=>v.c===0&&draft.dataset.rows[v.r][0]!==v.value))delete draft.dataset.timeOrigin;
   for(const change of changes)draft.dataset.rows[change.r][change.c]=change.value;
   if(changes.length)view.dirty=true;
 }

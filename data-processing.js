@@ -1,7 +1,9 @@
+import { filterSections } from './signal-filters.js';
 /** Numerically defined, browser-local column operations. Source columns are immutable. */
 const MAX_ROWS = 50000;
 const MAX_COLUMNS = 100;
 const LABELS = {
+  fir:'窗函数 FIR',notch:'IIR 陷波',hampel:'Hampel 去尖峰','rolling-rms':'滑动 RMS',detrend:'线性去趋势',
   'moving-average': '移动平均', 'median-filter': '中值滤波', 'gaussian-filter': '高斯平滑',
   'savitzky-golay': 'Savitzky–Golay 平滑', butterworth: 'Butterworth 滤波',
   lowpass: '一阶低通', scalar: '常数运算', 'column-math': '列间运算', normalize: '归一化',
@@ -189,7 +191,7 @@ function requireUniformX(xs) {
     if (previous !== null) {
       const step = value - previous;
       if (referenceStep === null) referenceStep = step;
-      else if (Math.abs(step - referenceStep) > Math.abs(referenceStep) * 1e-4) throw new Error('Butterworth 滤波需要等间距 X 采样（步长相对误差不超过 0.01%）。请先重采样，或选择支持非均匀 X 的局部多项式平滑。');
+      else if (Math.abs(step - referenceStep) > Math.abs(referenceStep) * 1e-4) throw new Error('数字频率滤波需要等间距 X 采样（步长相对误差不超过 0.01%）。请先重采样，或选择支持非均匀 X 的局部多项式平滑。');
     }
     previous = value;
   }
@@ -206,6 +208,20 @@ export function processColumn(dataset, options = {}) {
   const stats = describeColumn(dataset, column);
   if (!stats.count) throw new Error('所选列没有可处理的有效数值。');
   const details = [];
+  // A missing Y can be skipped within a time series. A fully empty record
+  // denotes separate acquisition runs and is never part of a smoothing window.
+  const windows=()=>{
+    let lo=0,hi=0;
+    const empty=j=>dataset.rows[j].every(v=>!finite(v));
+    return index=>{
+      if(index>=hi){
+        lo=index;
+        hi=index+1;
+        while(hi<source.length&&!empty(hi))hi++;
+      }
+      return [lo,hi];
+    };
+  };
   let result = source.slice(), nonfiniteCount = 0;
   const safe = value => {
     if (finite(value)) return value;
@@ -217,10 +233,11 @@ export function processColumn(dataset, options = {}) {
     const window = numberOption(options.window, 7, '窗口大小（1–101 的奇数）', value => Number.isInteger(value) && value >= 1 && value <= 101 && value % 2 === 1);
     const radius = (window - 1) / 2;
     const sigma = method === 'gaussian-filter' ? numberOption(options.sigma, 1.5, '高斯标准差（大于 0）', value => value > 0) : 1;
+    const segment=windows();
     result = source.map((center, index) => {
       if (!finite(center)) return null;
-      const neighbors = [];
-      for (let offset = -radius; offset <= radius; offset++) {
+      const neighbors = [],[lo,hi]=segment(index);
+      for (let offset = Math.max(-radius,lo-index); offset <= Math.min(radius,hi-index-1); offset++) {
         const value = source[index + offset];
         if (finite(value)) neighbors.push({ value, weight: method === 'gaussian-filter' ? Math.exp(-.5 * (offset / sigma) ** 2) : 1 });
       }
@@ -228,7 +245,7 @@ export function processColumn(dataset, options = {}) {
       const weightTotal = neighbors.reduce((sum, item) => sum + item.weight, 0);
       return safe(neighbors.reduce((sum, item) => sum + item.value * (item.weight / weightTotal), 0));
     });
-    details.push(`使用 ${window} 点居中窗口；边缘缩短窗口并重新归一化。`, '中心缺失值保持为空，邻域缺失值不参与计算。');
+    details.push(`使用 ${window} 点居中窗口；边缘缩短窗口并重新归一化。`, '中心缺失值保持为空，邻域缺失值不参与计算，整行空白处分段。');
     if (method === 'gaussian-filter') details.push(`高斯 σ = ${sigma}（采样点单位）。`);
   } else if (method === 'savitzky-golay') {
     const window = numberOption(options.window, 7, '窗口大小（3–101 的奇数）', value => Number.isInteger(value) && value >= 3 && value <= 101 && value % 2 === 1);
@@ -236,43 +253,55 @@ export function processColumn(dataset, options = {}) {
     const xs = orderedX(dataset, options.xColumn ?? 0);
     const radius = (window - 1) / 2;
     let skipped = 0;
+    const segment=windows();
     result = source.map((value, index) => {
       if (!finite(value) || !finite(xs[index])) return null;
-      const start = Math.max(0, Math.min(index - radius, source.length - window));
-      const end = Math.min(source.length, start + window);
+      const [lo,hi]=segment(index);
+      const start = Math.max(lo, Math.min(index - radius, hi - window));
+      const end = Math.min(hi, start + window);
       const fitted = polynomialAtCenter(xs.slice(start, end), source.slice(start, end), index - start, degree);
       if (fitted === null) skipped++;
       return fitted;
     });
-    details.push(`${window} 点窗口、${degree} 阶局部多项式最小二乘；使用真实 X 坐标，支持非均匀采样。`, '边缘移动拟合窗口，不使用镜像填充；邻域缺失点会跳过，可利用缺失点两侧邻居，但中心缺失 X / Y 保持为空。');
+    details.push(`${window} 点窗口、${degree} 阶局部多项式最小二乘；使用真实 X 坐标，支持非均匀采样。`, '边缘移动拟合窗口，不使用镜像填充；邻域缺失点会跳过，可利用缺失点两侧邻居，但中心缺失 X / Y 保持为空，整行空白处分段。');
     if (source.length < window) details.push(`数据少于窗口长度，使用现有 ${source.length} 行拟合。`);
     if (skipped) details.push(`${skipped} 处窗口有效点不足 ${degree + 1} 个或拟合不稳定，结果保留为空。`);
-  } else if (method === 'butterworth') {
-    const filterType = choice(options.filterType, 'lowpass', ['lowpass', 'highpass'], 'Butterworth 类型');
-    const sampleRate = numberOption(options.sampleRate, 100, '采样率（大于 0）', value => value > 0);
-    const cutoff = numberOption(options.cutoff, 5, '截止频率（大于 0 且低于奈奎斯特频率）', value => value > 0 && value < sampleRate / 2);
-    const xs = orderedX(dataset, options.xColumn ?? 0);
+  } else if (['butterworth','notch','fir'].includes(method)) {
+    const xs=orderedX(dataset,options.xColumn??0);
     requireUniformX(xs);
-    const omega = 2 * Math.PI * (cutoff / sampleRate);
-    const alpha = Math.sin(omega) / Math.SQRT2;
-    const a0 = 1 + alpha;
-    const a1 = -2 * Math.cos(omega) / a0, a2 = (1 - alpha) / a0;
-    const b0 = (filterType === 'lowpass' ? Math.sin(omega / 2) ** 2 : Math.cos(omega / 2) ** 2) / a0;
-    const b1 = (filterType === 'lowpass' ? 2 : -2) * b0, b2 = b0;
-    if (!finite(a1) || !finite(a2) || a2 >= 1 || b0 === 0) throw new Error('截止频率过于接近 0 或奈奎斯特频率，已超出可靠计算精度。请调整截止频率。');
-    let x1 = null, x2 = null, y1 = null, y2 = null;
-    result = source.map((value, index) => {
-      if (!finite(value) || !finite(xs[index])) { x1 = null; return null; }
-      if (x1 === null) {
-        x1 = x2 = value; y1 = y2 = filterType === 'lowpass' ? value : 0;
-        return y1;
+    const output=filterSections(source,validSegments(source,xs),options);
+    result=output.result;details.push(...output.details);
+  } else if (['hampel','rolling-rms','detrend'].includes(method)) {
+    const xs=orderedX(dataset,options.xColumn??0);
+    const segments=validSegments(source,xs);
+    const window=method==='detrend'?3:numberOption(options.window,7,'窗口长度（3–101 的奇数）',v=>Number.isInteger(v)&&v>=3&&v<=101&&v%2===1);
+    const threshold=method==='hampel'?numberOption(options.threshold,3,'Hampel 阈值',v=>v>0):3;
+    const radius=(window-1)/2;
+    result=Array(source.length).fill(null);let spikes=0;
+    for(const [start,end] of segments){
+      if(method==='detrend'){
+        if(end-start<2)continue;
+        let xMean=0,yMean=0,xx=0,xy=0;
+        for(let i=start;i<end;i++){
+          const n=i-start+1,dx=xs[i]-xMean,dy=source[i]-yMean;
+          xMean+=dx/n;yMean+=dy/n;xx+=dx*(xs[i]-xMean);xy+=dx*(source[i]-yMean);
+        }
+        for(let i=start;i<end;i++)result[i]=safe((source[i]-yMean)-(xs[i]-xMean)*xy/xx);
+        continue;
       }
-      const output = safe(b0 * value + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2);
-      if (output === null) { x1 = null; return null; }
-      x2 = x1; x1 = value; y2 = y1; y1 = output;
-      return output;
-    });
-    details.push(`二阶 Butterworth ${filterType === 'lowpass' ? '低通' : '高通'}，Q = 1/√2；截止频率 ${cutoff}，采样率 ${sampleRate}，截止处单程幅度约 −3 dB。`, '单向因果滤波会产生相位延迟；不是双向零相位滤波。', '频率单位与输入采样率一致，X 用于验证等间距；每段使用首值对应稳态初值，缺失 X / Y 时重置。');
+      for(let i=start;i<end;i++){
+        const slice=source.slice(Math.max(start,i-radius),Math.min(end,i+radius+1));
+        if(method==='rolling-rms'){result[i]=safe(Math.hypot(...slice)/Math.sqrt(slice.length));continue;}
+        const med=quantile(slice.sort((a,b)=>a-b),.5);
+        const mad=quantile(slice.map(y=>Math.abs(y-med)).sort((a,b)=>a-b),.5);
+        const flag=slice.length>=3&&Math.abs(source[i]-med)>threshold*1.482602218505602*mad;
+        result[i]=flag?med:source[i];if(flag)spikes++;
+      }
+    }
+    if(method==='hampel')details.push(`${window} 点局部中位数，偏离超过 ${threshold} × 1.4826 × MAD 时用中位数替换。本次识别 ${spikes} 个点。`,'局部 MAD 为 0 时，任何非零偏差都会触发替换。两端不足 3 点时保持原值。');
+    if(method==='rolling-rms')details.push(`${window} 点居中滑动均方根，段边缘缩窗，按有效样本数计算。`);
+    if(method==='detrend')details.push('每个连续段单独拟合 Y = aX + b，再减去拟合值。单点段保持为空。');
+    details.push('按有效 XY 配对分段，原始数据保留。');
   } else if (method === 'lowpass') {
     const alpha = numberOption(options.alpha, .25, '平滑系数 α（大于 0 且不超过 1）', value => value > 0 && value <= 1);
     let previous = null;

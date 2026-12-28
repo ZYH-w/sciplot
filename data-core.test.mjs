@@ -8,6 +8,14 @@ test('imports BOM CSV with headers, negatives, decimals and scientific notation'
   assert.deepEqual(warnings, []);
 });
 
+test('retains a simulation notice on reimport of the packaged and generated example CSV files', () => {
+  for(const name of ['06_模拟_400Hz信号.csv','模拟示例_电路响应.csv']){
+    const {dataset}=parseDelimited('t,y\n1,2\n2,3',name);
+    assert.equal(dataset.synthetic,true);
+  }
+  assert.equal(parseDelimited('t,y\n1,2\n2,3','试验记录.csv').dataset.synthetic,undefined);
+});
+
 test('supports quoted commas, escaped quotes and embedded line breaks', () => {
   const { dataset } = parseDelimited('"Time, s","model ""A""\nresponse"\n0,2\n1,3');
   assert.deepEqual(dataset.columns, ['Time, s', 'model "A"\nresponse']);

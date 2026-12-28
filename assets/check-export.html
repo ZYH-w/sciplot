@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>SciPlot · 导出自检</title>
+<style>body{max-width:900px;margin:40px auto;background:#f2f6f4;font:15px system-ui,sans-serif;color:#264038}section{background:white;border:1px solid #ddd;padding:15px;margin:12px 0}img{max-height:390px;max-width:100%;display:block;margin:15px auto}.error{color:#922}</style>
+<h1>本地导出自检</h1><p>仅使用程序生成的模拟数据。文件在内存中生成和解码，不触发下载。</p>
+<output>开始检查</output>
+<script type="module">
+import {generalFigures,makeFigureDemo,applyFigure} from '../paper-templates.js';
+import {newBoard} from '../board-core.js';
+import {createFigureBlob} from '../export-utils.js';
+const out=document.querySelector('output'),fromDemo=i=>applyFigure(generalFigures[i],makeFigureDemo(generalFigures[i]),{fixed:true});
+function check(value,hint){if(!value)throw Error(hint);}
+async function verify(project,scale,panels){
+ const el=document.createElement('section');
+ document.body.appendChild(el);
+ const list=[],probes=[];
+ for(const format of ['svg','png','tiff']){
+   const {blob,figure:f}=await createFigureBlob(project,{format,dpi:scale});
+   const v=new DataView(await blob.arrayBuffer()),w=f.widthPx,h=f.heightPx;
+   if(format==='svg'){
+     const text=await blob.text(),doc=new DOMParser().parseFromString(text,'image/svg+xml');
+     check(!doc.querySelector('parsererror')&&!/NaN|undefined|Infinity|data-edit=|plot-warnings/.test(text),'SVG 格式');
+     check(doc.documentElement.getAttribute('width')===f.widthMM+'mm'&&doc.documentElement.getAttribute('height')===f.heightMM+'mm','SVG 毫米尺寸');
+     check(doc.querySelectorAll('text').length>3,'SVG 文字对象');
+     check(doc.querySelectorAll('.board-item').length===(panels>1?panels:0),'SVG 子图数量');
+     const main=doc.querySelectorAll('.major-grid'),minor=doc.querySelectorAll('.minor-grid'),shadows=doc.querySelectorAll('.legend-shadow');
+     check(main.length>=panels&&Array.from(main).every(g=>!g.hasAttribute('stroke-dasharray')),'主网格实线');
+     check(minor.length>=panels&&Array.from(minor).every(g=>g.getAttribute('stroke-dasharray')?.split(' ').length===2),'副网格虚线');
+     check(shadows.length===panels&&Array.from(shadows).every(g=>g.getAttribute('fill')==='#000000'),'图例阴影');
+     if(panels===1){
+       const legend=doc.querySelector('.plot-legend'),frame=legend.querySelector('.legend-frame');
+       const [x,y,k]=legend.getAttribute('transform').match(/[-\d.]+/g).map(Number);
+       const [,,vw,vh]=doc.documentElement.getAttribute('viewBox').split(/\s+/).map(Number);
+       const fw=+frame.getAttribute('width'),fh=+frame.getAttribute('height'),half=project.legend.shadowSize/2;
+       for(const [u,t] of [[fw+half,fh/2],[fw/2,fh+half]]){
+         probes.push(Math.floor((x+u*k)*w/vw)+w*Math.floor((y+t*k)*h/vh));
+       }
+     }
+   }else if(format==='png'){
+      const pic=new Image();pic.src=URL.createObjectURL(blob);await pic.decode();
+      check(pic.naturalWidth===w&&pic.naturalHeight===h,'PNG 像素尺寸');
+      let found=false;
+      for(let i=8;i+12<=v.byteLength;i+=v.getUint32(i)+12)if(v.getUint32(i+4)===0x70485973){
+        check(v.getUint32(i+8)===Math.round(f.dpi/.0254)&&v.getUint32(i+12)===Math.round(f.dpi/.0254)&&v.getUint8(i+16)===1,'PNG 分辨率');
+        found=true;
+      }
+      check(found,'pHYs');
+      el.appendChild(pic);
+      const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+      const ctx=canvas.getContext('2d');ctx.drawImage(pic,0,0);
+      const pixels=ctx.getImageData(0,0,w,h).data;
+      for(const i of probes)check(pixels[i*4+3]===255&&Math.max(...pixels.slice(i*4,i*4+3))<15,'PNG 图例右侧及底部阴影');
+      const counts=Array(panels).fill(0);
+      for(let y=0;y<h;y+=3)for(let x=0;x<w;x+=3){
+        const k=4*(w*y+x);
+        if(Math.max(pixels[k],pixels[k+1],pixels[k+2])-Math.min(pixels[k],pixels[k+1],pixels[k+2])>35)
+          counts[panels===1?0:(y>=h/2?2:0)+(x>=w/2?1:0)]++;
+      }
+      check(counts.every(ct=>ct>20),'每个子图都需要可见的彩色曲线');
+      URL.revokeObjectURL(pic.src);
+   }else{
+      const tags={};check(v.getUint32(0)===0x49492a00,'TIFF 头部');
+      const dir=v.getUint32(4,true);
+      for(let i=0;i<v.getUint16(dir,true);i++){
+         const entry=dir+2+12*i;tags[v.getUint16(entry,true)]=v.getUint32(entry+8,true);
+      }
+      check(tags[256]===w&&tags[257]===h&&tags[279]===w*h*3,'TIFF RGB 尺寸');
+      for(const i of probes)check([0,1,2].every(c=>v.getUint8(tags[273]+3*i+c)<15),'TIFF 图例右侧及底部阴影');
+      for(const t of [282,283])check(v.getUint32(tags[t],true)/v.getUint32(tags[t]+4,true)===f.dpi,'TIFF DPI');
+   }
+   list.push(format.toUpperCase()+' '+blob.size+' B');
+   el.setAttribute('aria-label',panels+' 张 · '+w+' × '+h+' px · '+scale+' DPI');
+ }
+ const msg=document.createElement('strong');msg.textContent=el.getAttribute('aria-label')+'，'+list.join('，');el.prepend(msg);
+}
+try{
+ for(const i of [12,13,11])await verify(fromDemo(i),600,1);
+ await verify(newBoard([fromDemo(2),fromDemo(3),fromDemo(5),fromDemo(11)]),300,4);
+ out.textContent='12 项导出检查通过 · 主实线、副虚线、图例阴影与分辨率正常';
+}catch(e){out.className='error';out.textContent='未通过 '+e.message;}
+</script></html>

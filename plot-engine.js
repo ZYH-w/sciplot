@@ -1,3 +1,5 @@
+import {minorTickValues,gridPaths,legendPlacement,legendBackdrop,legendTextWidth} from './grid-legend.js';
+import { renderPaper } from './paper-plot.js';
 // Dependency-free SVG renderer. All geometry is calculated from the original values.
 const escapeXml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 const finite = value => typeof value === 'number' && Number.isFinite(value);
@@ -167,7 +169,7 @@ function axisTicks(lo,hi,scale,manual,target=6){
 function mapper(lo,hi,start,length,scale,reverse){const transform=scale==='log'?Math.log10:v=>v;const l=transform(lo),span=transform(hi)-l;return v=>start+length*(reverse?1-(transform(v)-l)/span:(transform(v)-l)/span);}
 function mapping(bounds,r,a,br){
  const broken=br?.enabled&&a.xScale!=='log'&&!a.xReverse&&br.from>bounds.xMin&&br.to<bounds.xMax&&br.from<br.to;
- const gap=broken?25:0,scale=(r.w-gap)/(bounds.xMax-bounds.xMin-(broken?br.to-br.from:0));
+ const gap=broken?Math.min(br.gap||25,r.w*.45):0,scale=(r.w-gap)/(bounds.xMax-bounds.xMin-(broken?br.to-br.from:0));
  const gapLeft=broken?r.x+(br.from-bounds.xMin)*scale:0;
  return {broken,gap,gapLeft,from:br?.from,to:br?.to,
   x:broken?v=>v>=br.to?r.x+(v-bounds.xMin-br.to+br.from)*scale+gap:r.x+(v-bounds.xMin)*scale:mapper(bounds.xMin,bounds.xMax,r.x,r.w,a.xScale,a.xReverse),
@@ -176,6 +178,9 @@ function mapping(bounds,r,a,br){
   side:v=>broken?(v<=br.from?0:v>=br.to?1:-1):0};
 }
 function clipRect(r,m){return !m.broken?`<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}"/>`:`<rect x="${r.x}" y="${r.y}" width="${m.gapLeft-r.x}" height="${r.h}"/><rect x="${m.gapLeft+m.gap}" y="${r.y}" width="${r.x+r.w-m.gapLeft-m.gap}" height="${r.h}"/>`;}
+function placement(interactive,r,dx,dy,x,y){
+ return interactive?' data-place="'+[r.x,r.y,dx,dy,x,y].join(' ')+'"':'';
+}
 function edit(enabled,type,panel=0,extra=''){return enabled?` data-edit="${type}" data-panel="${panel}" ${extra} style="cursor:pointer"`:'';}
 function pointValid(p,a,s,m){return finite(p.x)&&finite(p.y)&&!(a.xScale==='log'&&p.x<=0)&&!((s.axis==='right'?a.y2Scale:a.yScale)==='log'&&p.y<=0)&&m.side(p.x)!==-1;}
 function sampleEnvelope(band,m,r){
@@ -217,39 +222,76 @@ function drawSeries(state,b,r,m,clip,interactive,panel,warnings,mini=false){
    for(const p of usable){const py=y(p.y),px=m.x(p.x)+(si-series.length/2)*bw;out+=`<rect x="${round(px)}" y="${round(Math.min(py,zero))}" width="${round(bw)}" height="${round(Math.abs(py-zero))}" fill="${color}"/>`;}
   }else{
    if(type!=='scatter'){let d='';for(const seg of segments){const ps=sampleCurve(seg,x=>m.x(x)-r.x,r.w,m.side);d+=ps.map((p,i)=>`${i?'L':'M'}${round(m.x(p.x))},${round(y(p.y))}`).join('');}const dash=dashArray(s.dash,width);out+=`<path data-series-id="${escapeXml(s.id)}" d="${d}" fill="none" stroke="${color}" stroke-width="${width}"${dash?` stroke-dasharray="${dash}"`:''} stroke-linejoin="round" stroke-linecap="round"/>`;if(interactive)out+=`<path d="${d}" fill="none" stroke="transparent" stroke-width="${Math.max(10,width)}" pointer-events="stroke"/>`;}
-   if(type==='scatter'||type==='line-scatter'){const interval=s.markerEvery>0?Math.max(1,Math.round(s.markerEvery)):type==='scatter'?1:Math.max(1,Math.ceil(points.length/(mini?14:34))),marker=s.marker==='none'&&type==='scatter'?'circle':s.marker||'circle';let d='';points.forEach((p,i)=>{if(marker==='none'||!valid(p)||p.x<b.xMin||p.x>b.xMax)return;const endpoint=!points[i-1]||!valid(points[i-1])||!points[i+1]||!valid(points[i+1]);if(i%interval&&!endpoint)return;d+=markerPath(marker,m.x(p.x),y(p.y),size);});out+=`<g data-series-markers="${escapeXml(s.id)}">${d?`<path d="${d}" fill="${s.markerFill==='series'?color:'white'}" stroke="${color}" stroke-width="${Math.max(1,width*.65)}"/>`:''}</g>`;}
+   if(type==='scatter'||type==='line-scatter'){const interval=s.markerEvery>0?Math.max(1,Math.round(s.markerEvery)):type==='scatter'?1:Math.max(1,Math.ceil(points.length/(mini?14:34))),marker=s.marker==='none'&&type==='scatter'?'circle':s.marker||'circle';let d='';
+    const restart=m.broken&&state.paper?.restartMarkers;
+    const rightStart=restart?points.findIndex(p=>finite(p.x)&&m.side(p.x)===1):0;
+    const inset=(state.paper?.markerInset||0)/100;
+    points.forEach((p,i)=>{
+      if(marker==='none'||!valid(p)||p.x<b.xMin||p.x>b.xMax)return;
+      const right=m.broken&&m.side(p.x)===1;
+      if(inset){
+        const lo=right?m.to:b.xMin,hi=m.broken&&!right?m.from:b.xMax;
+        if(Math.min(p.x-lo,hi-p.x)<(hi-lo)*inset)return;
+      }
+      const rowIndex=restart&&right?i-rightStart:i;
+      const endpoint=!points[i-1]||!valid(points[i-1])||!points[i+1]||!valid(points[i+1]);if(state.paper&&s.markerEvery>0?(rowIndex-(s.markerOffset||0))%interval!==0:rowIndex%interval&&!endpoint)return;d+=markerPath(marker,m.x(p.x),y(p.y),size);});out+=`<g data-series-markers="${escapeXml(s.id)}">${d?`<path d="${d}" fill="${s.markerFill==='series'?color:'white'}" stroke="${color}" stroke-width="${s.markerStroke??Math.max(1,width*.65)}"/>`:''}</g>`;}
   }
   out+='</g>';
  });return out+'</g>';
 }
 
+function drawInset(state,b,r,m,interactive,panel,warnings,id){
+ const a=state.axes||{};let out="";
+ if(state.inset?.enabled){const ins=state.inset,lo=optionalNumber(ins.xMin),hi=optionalNumber(ins.xMax);if(lo!==null&&hi!==null&&lo<hi&&hi>b.xMin&&lo<b.xMax){
+   const wi=clamp(ins.width??30,10,80)/100*r.w,he=clamp(ins.height??30,10,80)/100*r.h,pos=ins.position||'top-right';const ir={x:pos==='custom'?r.x+clamp(ins.x??65,0,100)/100*(r.w-wi):pos.endsWith('right')?r.x+r.w-wi-24:r.x+48,y:pos==='custom'?r.y+clamp(ins.y??8,0,100)/100*(r.h-he):pos.startsWith('bottom')?r.y+r.h-he-36:r.y+32,w:wi,h:he};
+   const ids={...state,dataset:{...state.dataset,rows:state.dataset.rows.filter(row=>(state.series||[]).some(s=>finite(row[s.xColumn??0])&&row[s.xColumn??0]>=lo&&row[s.xColumn??0]<=hi))},axes:{...a,xMin:lo,xMax:hi,yMin:ins.yMin??'',yMax:ins.yMax??'',y2Min:'',y2Max:'',xStep:'',yStep:'',y2Step:'',fontSize:12},axisBreak:{enabled:false}};
+   const ib=getPlotBounds(ids),im=mapping(ib,ir,ids.axes),ic=`${id}-inset`,ia=drawAxes(ids,ib,ir,im,ic,false,panel,true);
+   if(!m.broken){const x1=clamp(m.x(lo),r.x,r.x+r.w),x2=clamp(m.x(hi),r.x,r.x+r.w),y1=clamp(m.y(ib.yMax),r.y,r.y+r.h),y2=clamp(m.y(ib.yMin),r.y,r.y+r.h);if([x1,x2,y1,y2].every(finite))out+=`<rect class="inset-region" x="${Math.min(x1,x2)}" y="${Math.min(y1,y2)}" width="${Math.abs(x2-x1)}" height="${Math.abs(y2-y1)}" fill="#208e85" fill-opacity=".04" stroke="#849aa1" stroke-dasharray="4 4"/><path class="inset-connector" d="M${x2},${y1}L${ir.x+ir.w/2},${ir.y+ir.h}" stroke="#849aa1" stroke-dasharray="4 4" fill="none"/>`;}
+   out+=`<g class="plot-inset"${edit(interactive,'inset',panel)}${placement(interactive,r,r.w-ir.w,r.h-ir.h,ir.x,ir.y)}><rect x="${ir.x-35}" y="${ir.y-23}" width="${ir.w+65}" height="${ir.h+58}" fill="white"/><defs><clipPath id="${ic}">${clipRect(ir,im)}</clipPath></defs><text x="${ir.x}" y="${ir.y-10}" font-size="12" fill="#6b7c84">${escapeXml(ins.title??'局部放大')}</text>${ia.grid}${drawSeries(ids,ib,ir,im,ic,false,panel,warnings,true)}${ia.axes}</g>`;
+  }else warnings.add('局部放大范围无效或不在主图范围内');}
+ return out;
+}
+
 function drawAxes(state,b,r,m,clip,interactive,panel,mini=false){
- const a=state.axes||{},fs=mini?12:clamp(a.fontSize||16,6,72),color=safeColor(a.axisColor,'#384149'),tc=safeColor(a.tickColor,color),gc=safeColor(a.gridColor,'#E5E8EB'),aw=clamp(a.axisWidth??1.1,.2,6),gw=clamp(a.gridWidth??.6,.1,5);
+ const a=state.axes||{},fs=mini?12:clamp(a.fontSize||16,6,72),color=safeColor(a.axisColor,'#384149'),tc=safeColor(a.tickColor,color),aw=clamp(a.axisWidth??1.1,.2,6);
  const right=(state.series||[]).some(s=>s.visible!==false&&s.axis==='right'),length=mini?4:7;
- const inside=a.tickDirection!=='out',outside=a.tickDirection==='out'||a.tickDirection==='both';let grid='',fg='';
+ const inside=a.tickDirection!=='out',outside=a.tickDirection==='out'||a.tickDirection==='both';let majorGrid='',minorGrid='',zeroGrid='',fg='';
  const sets=[['x',b.xMin,b.xMax,m.x],['y',b.yMin,b.yMax,m.y],...(right?[['y2',b.y2Min,b.y2Max,m.y2]]:[])];
- for(const [axis,lo,hi,map]of sets){let ticks=axisTicks(lo,hi,a[axis+'Scale'],mini?'':a[axis+'Step'],mini?3:Math.max(2,Math.min(6,Math.floor((axis==='x'?r.w:r.h)/(fs*2.2)))));if(axis==='x')ticks=ticks.filter(v=>m.side(v)!==-1);
+ for(const [axis,lo,hi,map]of sets){let ticks=axisTicks(lo,hi,a[axis+'Scale'],mini?'':a[axis+'Step'],mini?3:Math.max(2,Math.min(6,Math.floor((axis==='x'?r.w:r.h)/(fs*2.2)))));
   let group='';const tick=(v,minor=false)=>{const p=map(v);if(!finite(p))return;const len=minor?length*.5:length;const start=inside?-len:0,end=outside?len:0;
    if(axis==='x'){group+=`<path d="M${round(p)},${r.y+r.h+start}v${end-start}"/>`;if(a.frame!==false)group+=`<path d="M${round(p)},${r.y-end}v${end-start}"/>`;if(!minor)group+=`<text stroke="none" x="${round(p)}" y="${r.y+r.h+fs+10+(outside?length:0)}" text-anchor="middle">${fmt(v,a.xFormat,a.digits)}</text>`;}
-   else{const edge=axis==='y'?r.x:r.x+r.w,sign=axis==='y'?-1:1;group+=`<path d="M${edge+sign*start},${round(p)}h${sign*(end-start)}"/>`;if(!minor)group+=`<text stroke="none" x="${edge+sign*(11+(outside?length:0))}" y="${round(p+fs*.34)}" text-anchor="${axis==='y'?'end':'start'}">${fmt(v,a[axis+'Format'],a.digits)}</text>`;}
+   else{const edge=axis==='y'?r.x:r.x+r.w,sign=axis==='y'?-1:1;group+=`<path d="M${edge+sign*start},${round(p)}h${sign*(end-start)}"/>`;if(axis==='y'&&a.frame!==false&&!right)group+=`<path d="M${r.x+r.w+start},${round(p)}h${end-start}"/>`;if(!minor)group+=`<text stroke="none" x="${edge+sign*(11+(outside?length:0))}" y="${round(p+fs*.34)}" text-anchor="${axis==='y'?'end':'start'}">${fmt(v,a[axis+'Format'],a.digits)}</text>`;}
   };
-  for(let i=0;i<ticks.length;i++){const v=ticks[i];tick(v);if(a.grid&&axis!=='y2'){const p=map(v);grid+=axis==='x'?`<line x1="${round(p)}" y1="${r.y}" x2="${round(p)}" y2="${r.y+r.h}"/>`:`<line x1="${r.x}" y1="${round(p)}" x2="${r.x+r.w}" y2="${round(p)}"/>`;}
-   if(a.minorTicks&&!mini&&i){const mid=a[axis+'Scale']==='log'?Math.sqrt(v*ticks[i-1]):(v+ticks[i-1])/2;if(axis!=='x'||m.side(mid)!==-1)tick(mid,true);}
+  const addTick=(v,minor)=>{
+    if(axis==='x'&&m.side(v)===-1)return;
+    const p=map(v);if(!finite(p))return;
+    if(!minor||a.minorTicks!==false)tick(v,minor);
+    if(!a.grid||axis==='y2')return;
+    const line=axis==='x'?`M${round(p)},${round(r.y)}V${round(r.y+r.h)}`:`M${round(r.x)},${round(p)}H${round(r.x+r.w)}`;
+    if(minor)minorGrid+=line;
+    else{majorGrid+=line;if(axis==='y'&&v===0)zeroGrid+=line;}
+  };
+  for(const v of ticks)addTick(v,false);
+  if(a.minorTicks!==false||a.grid&&a.minorGrid!==false){
+    for(const v of minorTickValues(ticks,lo,hi,a[axis+'Step'],a[axis+'Scale'],a.minorCount))addTick(v,true);
   }
   fg+=`<g fill="${tc}" stroke="${tc}" stroke-width="${aw}" font-size="${fs}"${edit(interactive,axis==='x'?'x-axis':axis==='y2'?'y2-axis':'y-axis',panel)}>${group}</g>`;
  }
  let frame=a.frame!==false?`<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}"/>`:`<path d="M${r.x},${r.y}v${r.h}h${r.w}${right?`v-${r.h}`:''}"/>`;
  if(m.broken){for(const y of a.frame!==false?[r.y,r.y+r.h]:[r.y+r.h]){const mid=m.gapLeft+m.gap/2;frame+=`<path d="M${m.gapLeft-1},${y}h${m.gap+2}" stroke="white" stroke-width="4"/><path d="M${mid-7},${y+5}l6,-10 M${mid+1},${y+5}l6,-10"/>`;}}
  if(interactive){fg+=`<path d="M${r.x},${r.y+r.h}h${r.w}" stroke="transparent" stroke-width="12" fill="none"${edit(true,'x-axis',panel)}/><path d="M${r.x},${r.y}v${r.h}" stroke="transparent" stroke-width="12" fill="none"${edit(true,'y-axis',panel)}/>`;}
- return {grid:`<g stroke="${gc}" stroke-width="${gw}" clip-path="url(#${clip})">${grid}</g>`,axes:`<g fill="none" stroke="${color}" stroke-width="${aw}">${frame}</g>${fg}`};
+ return {grid:`<g clip-path="url(#${clip})">${gridPaths(a,majorGrid,minorGrid,zeroGrid)}</g>`,axes:`<g fill="none" stroke="${color}" stroke-width="${aw}">${frame}</g>${fg}`};
 }
 
 function drawLegend(state,r,interactive,panel){
  const l=state.legend||{};if(l.show===false)return '';const list=(state.series||[]).filter(s=>s.visible!==false);if(!list.length)return '';
- const fs=clamp(l.fontSize??state.axes?.fontSize??16,6,48),row=fs+10,textWidth=t=>[...String(t)].reduce((n,c)=>n+(c.charCodeAt(0)>255?fs:fs*.56),0);
- const w=Math.min(r.w*.85,Math.max(...list.map(s=>textWidth(s.name)),30)+66),h=list.length*row+12;let pos=l.position||'top-left';if(state.inset?.enabled&&state.inset.position===pos)pos=pos.startsWith('top')?pos.replace('top','bottom'):pos.replace('bottom','top');
- const x=pos==='custom'?r.x+clamp(l.x??5,0,100)/100*Math.max(0,r.w-w):pos.endsWith('right')?r.x+r.w-w-14:r.x+14,y=pos==='custom'?r.y+clamp(l.y??5,0,100)/100*Math.max(0,r.h-h):pos.startsWith('bottom')?r.y+r.h-h-14:r.y+14;
- let out=`<g class="plot-legend"${edit(interactive,'legend',panel)}><rect x="${round(x)}" y="${round(y)}" width="${round(w)}" height="${round(h)}" fill="${safeColor(l.background)}" fill-opacity="${clamp(l.opacity??.94,0,1)}" stroke="${l.border?safeColor(l.borderColor,'#69717a'):'none'}" stroke-width=".8"/>`;
+ const fs=clamp(l.fontSize??state.axes?.fontSize??16,6,48),row=fs+10,textWidth=t=>legendTextWidth(t,fs);
+ const w=Math.max(...list.map(s=>textWidth(s.name)),30)+66,h=list.length*row+12;
+ let pos=l.position||'top-left';
+ if(state.inset?.enabled&&state.inset.position===pos&&pos!=='custom')pos=pos.startsWith('top')?pos.replace('top','bottom'):pos.replace('bottom','top');
+ const {x:left,y:top,dx,dy,fit}=legendPlacement(l,r,w,h,pos,14);
+ const x=0,y=0;
+ let out=`<g class="plot-legend" transform="translate(${round(left)} ${round(top)}) scale(${fit})"${edit(interactive,'legend',panel)}${placement(interactive,r,dx,dy,left,top)}>`+legendBackdrop(l,w,h);
  list.forEach((s,i)=>{const cy=y+12+fs*.55+i*row,c=colorFor(s),sw=clamp(s.width||2,.1,20),dash=dashArray(s.dash,sw);out+=`<g opacity="${clamp(s.opacity??1,0,1)}">`;if(state.chartType==='bar')out+=`<rect x="${x+10}" y="${cy-5}" width="30" height="10" fill="${c}"/>`;else{if(state.chartType!=='scatter')out+=`<line x1="${x+10}" y1="${cy}" x2="${x+40}" y2="${cy}" stroke="${c}" stroke-width="${sw}"${dash?` stroke-dasharray="${dash}"`:''}/>`;if(state.chartType!=='line'){const marker=s.marker==='none'&&state.chartType==='scatter'?'circle':s.marker||'circle';out+=markerShape(marker,x+25,cy,clamp(s.markerSize??5,0,30),c).replace('fill="white"',`fill="${s.markerFill==='series'?c:'white'}"`);}}out+=`</g><text x="${x+50}" y="${cy+fs*.35}" font-size="${fs}" fill="${safeColor(l.textColor,'#30383d')}">${escapeXml(s.name)}</text>`;});return out+'</g>';
 }
 
@@ -275,13 +317,7 @@ function drawPanel(state,width,height,interactive,panel,warnings){
  out+=axis.grid+drawSeries(state,b,r,m,clip,interactive,panel,warnings)+axis.axes;
  out+=`<g fill="${safeColor(a.labelColor,'#252b31')}" font-size="${ls}"><text class="x-axis-label" x="${r.x+r.w/2}" y="${height-17+(a.xLabelOffset||0)}" text-anchor="middle"${edit(interactive,'x-label',panel)}>${escapeXml(a.xLabel??'X')}</text><text class="y-axis-label" transform="translate(${23+(a.yLabelOffset||0)} ${r.y+r.h/2}) rotate(-90)" text-anchor="middle"${edit(interactive,'y-label',panel)}>${escapeXml(a.yLabel??'Y')}</text>${right?`<text transform="translate(${width-16+(a.y2LabelOffset||0)} ${r.y+r.h/2}) rotate(-90)" text-anchor="middle"${edit(interactive,'y2-label',panel)}>${escapeXml(a.y2Label??'Y₂')}</text>`:''}</g>`;
  out+=drawLegend(state,r,interactive,panel);
- if(state.inset?.enabled){const ins=state.inset,lo=optionalNumber(ins.xMin),hi=optionalNumber(ins.xMax);if(lo!==null&&hi!==null&&lo<hi&&hi>b.xMin&&lo<b.xMax){
-   const wi=clamp(ins.width??30,10,80)/100*r.w,he=clamp(ins.height??30,10,80)/100*r.h,pos=ins.position||'top-right';const ir={x:pos==='custom'?r.x+clamp(ins.x??65,0,100)/100*(r.w-wi):pos.endsWith('right')?r.x+r.w-wi-24:r.x+48,y:pos==='custom'?r.y+clamp(ins.y??8,0,100)/100*(r.h-he):pos.startsWith('bottom')?r.y+r.h-he-36:r.y+32,w:wi,h:he};
-   const ids={...state,dataset:{...state.dataset,rows:state.dataset.rows.filter(row=>(state.series||[]).some(s=>finite(row[s.xColumn??0])&&row[s.xColumn??0]>=lo&&row[s.xColumn??0]<=hi))},axes:{...a,xMin:lo,xMax:hi,yMin:ins.yMin??'',yMax:ins.yMax??'',y2Min:'',y2Max:'',xStep:'',yStep:'',y2Step:'',fontSize:12},axisBreak:{enabled:false}};
-   const ib=getPlotBounds(ids),im=mapping(ib,ir,ids.axes),ic=`${id}-inset`,ia=drawAxes(ids,ib,ir,im,ic,false,panel,true);
-   if(!m.broken){const x1=clamp(m.x(lo),r.x,r.x+r.w),x2=clamp(m.x(hi),r.x,r.x+r.w),y1=clamp(m.y(ib.yMax),r.y,r.y+r.h),y2=clamp(m.y(ib.yMin),r.y,r.y+r.h);if([x1,x2,y1,y2].every(finite))out+=`<rect class="inset-region" x="${Math.min(x1,x2)}" y="${Math.min(y1,y2)}" width="${Math.abs(x2-x1)}" height="${Math.abs(y2-y1)}" fill="#208e85" fill-opacity=".04" stroke="#849aa1" stroke-dasharray="4 4"/><path class="inset-connector" d="M${x2},${y1}L${ir.x+ir.w/2},${ir.y+ir.h}" stroke="#849aa1" stroke-dasharray="4 4" fill="none"/>`;}
-   out+=`<g class="plot-inset"${edit(interactive,'inset',panel)}><rect x="${ir.x-35}" y="${ir.y-23}" width="${ir.w+65}" height="${ir.h+58}" fill="white"/><defs><clipPath id="${ic}">${clipRect(ir,im)}</clipPath></defs><text x="${ir.x}" y="${ir.y-10}" font-size="12" fill="#6b7c84">${escapeXml(ins.title??'局部放大')}</text>${ia.grid}${drawSeries(ids,ib,ir,im,ic,false,panel,warnings,true)}${ia.axes}</g>`;
-  }else warnings.add('局部放大范围无效或不在主图范围内');}
+ out+=drawInset(state,b,r,m,interactive,panel,warnings,id);
  out+=drawAnnotations(state,width,height,r,m,interactive,panel,clip);
  if(!(state.series||[]).some(s=>s.visible!==false))out+=`<text x="${r.x+r.w/2}" y="${r.y+r.h/2}" text-anchor="middle" font-size="15" fill="#7E8B92">请显示至少一组数据</text>`;
  return out;
@@ -290,14 +326,16 @@ function drawPanel(state,width,height,interactive,panel,warnings){
 /** Scientific SVG renderer. Interactive hit areas are omitted from exports. */
 export function renderPlot(state,options={}){
  const width=clamp(Number(options.width)||900,320,10000),ratio=(state.figure?.heightMM||62)/(state.figure?.widthMM||90),height=Number(options.height)||width*ratio,interactive=!!options.interactive,warnings=new Set(),mode=state.layout?.mode||'single';
- let body='';if(mode==='single')body=drawPanel(state,width,height,interactive,0,warnings);
+ let body='';if(state.paper&&mode==='single'){
+   body=renderPaper(state,width,height,interactive,warnings,{id:'paper-'+(++renderNumber),axisTicks,fmt,edit,markerPath,dashArray,sampleEnvelope,getPlotBounds,mapping,clipRect,drawSeries,drawAnnotations,drawInset,placement});
+ }else if(mode==='single')body=drawPanel(state,width,height,interactive,0,warnings);
  else{const panels=[...new Set((state.series||[]).map(s=>s.panel??0))].sort((a,b)=>a-b);if(!panels.length)panels.push(0);const cols=mode==='grid'&&panels.length>1?2:1,rows=Math.ceil(panels.length/cols),top=state.title?40:0,pw=width/cols,ph=(height-top)/rows;
   if(state.inset?.enabled||state.axisBreak?.enabled)warnings.add('多子图暂不支持局部放大或断轴；当前已停用');
   const bounds=state.layout?.shareX?getPlotBounds(state):null;
   panels.forEach((p,i)=>{const local={...state,_annotationPage:{width,height,x:(i%cols)*pw,y:top+Math.floor(i/cols)*ph},legend:{...state.legend,fontSize:(state.legend?.fontSize??state.axes?.fontSize??16)},series:state.series.filter(s=>(s.panel??0)===p),axes:{...state.axes,fontSize:(state.axes?.fontSize??16),labelSize:(state.axes?.labelSize??18),...(bounds?{xMin:bounds.xMin,xMax:bounds.xMax}:{})},inset:{enabled:false},axisBreak:{enabled:false},annotations:(state.annotations||[]).filter(n=>(n.panel??0)===p),title:''};body+=`<svg class="plot-panel" overflow="visible" data-panel="${p}" x="${(i%cols)*pw}" y="${top+Math.floor(i/cols)*ph}" width="${pw}" height="${ph}" viewBox="0 0 ${pw} ${ph}">${drawPanel(local,pw,ph,interactive,p,warnings)}${state.layout?.panelLabels!==false?`<text x="10" y="20" font-size="16" font-weight="600"${edit(interactive,'layout',p)}>${escapeXml(state.layout?.panelNames?.[p]??`(${String.fromCharCode(97+i)})`)}</text>`:''}</svg>`;});
   if(state.title)body+=`<text x="${width/2}" y="23" text-anchor="middle" font-size="${state.axes?.titleSize||21}" fill="${safeColor(state.axes?.titleColor,'#26323a')}"${edit(interactive,'title')}>${escapeXml(state.title)}</text>`;
  }
- if(warnings.size)body+=`<g class="plot-warnings"><rect x="4" y="${height-19}" width="${width-8}" height="18" fill="white" fill-opacity=".94"/><text x="8" y="${height-6}" fill="#986129" font-family="Arial, Microsoft YaHei, sans-serif" font-size="11">${escapeXml([...warnings].join('；'))}</text></g>`;
+ if(Array.isArray(options.warnings))options.warnings.push(...warnings);
+ if(warnings.size&&!options.clean)body+=`<g class="plot-warnings"><rect x="4" y="${height-19}" width="${width-8}" height="18" fill="white" fill-opacity=".94"/><text x="8" y="${height-6}" fill="#986129" font-family="Arial, Microsoft YaHei, sans-serif" font-size="11">${escapeXml([...warnings].join('；'))}</text></g>`;
  return `<svg xmlns="http://www.w3.org/2000/svg" class="scientific-plot" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeXml(state.title||'科研数据图')}" font-family="${escapeXml(state.axes?.fontFamily||'Arial, Microsoft YaHei, sans-serif')}"><title>${escapeXml(state.title||'科研数据图')}</title><rect width="${width}" height="${height}" fill="${safeColor(state.figure?.background)}"/>${body}</svg>`;
 }
-

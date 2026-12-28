@@ -1,6 +1,18 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
+if exist "%~dp0release\SciPlot-Paper-v3\SciPlot.exe" (
+  start "" "%~dp0release\SciPlot-Paper-v3\SciPlot.exe"
+  exit /b 0
+)
+if exist "%~dp0release\SciPlot-Windows-v3\SciPlot.exe" (
+  start "" "%~dp0release\SciPlot-Windows-v3\SciPlot.exe"
+  exit /b 0
+)
+if exist "%~dp0简图-SciPlot-论文版.html" (
+  start "" "%~dp0简图-SciPlot-论文版.html"
+  exit /b 0
+)
 if exist "%~dp0release\SciPlot-Windows-v2\SciPlot.exe" (
   start "" "%~dp0release\SciPlot-Windows-v2\SciPlot.exe"
   exit /b 0

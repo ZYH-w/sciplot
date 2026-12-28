@@ -1,6 +1,6 @@
 {
   "name": "sciplot-local",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
   "description": "简图 SciPlot — 本地科研绘图工作台",
@@ -8,7 +8,8 @@
     "start": "node server.mjs",
     "dev": "node server.mjs",
     "test": "node --test *.test.mjs",
-    "build": "node build-standalone.mjs"
+    "build": "node build-standalone.mjs",
+    "build:personal": "node build-standalone.mjs --personal"
   },
   "engines": {
     "node": ">=20"

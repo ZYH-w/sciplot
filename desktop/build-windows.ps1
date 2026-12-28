@@ -1,5 +1,6 @@
 ﻿[CmdletBinding()]
-param([switch]$SkipWebBuild, [switch]$NoZip, [ValidatePattern('^SciPlot-[A-Za-z0-9-]+$')][string]$OutputName = 'SciPlot-Windows')
+param([switch]$SkipWebBuild, [switch]$NoZip, [switch]$Personal, [ValidatePattern('^SciPlot-[A-Za-z0-9-]+$')][string]$OutputName = 'SciPlot-Windows-v3')
+if ($Personal -and -not $PSBoundParameters.ContainsKey('OutputName')) { $OutputName = 'SciPlot-Paper-v3' }
 
 $ErrorActionPreference = 'Stop'
 $desktopRoot = [System.IO.Path]::GetFullPath($PSScriptRoot)
@@ -12,13 +13,17 @@ $sdkDirectory = Join-Path $packageDirectory "Microsoft.Web.WebView2.$sdkVersion"
 $releaseRoot = Join-Path $projectRoot 'release'
 $outputDirectory = Join-Path $releaseRoot $OutputName
 $compilerPath = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$standalonePath = Join-Path $projectRoot '简图-SciPlot.html'
+$standaloneName = if ($Personal) { '简图-SciPlot-论文版.html' } else { '简图-SciPlot.html' }
+$standalonePath = Join-Path $projectRoot $standaloneName
+$edition = if ($Personal) { 'PERSONAL' } else { 'STANDARD' }
 
 if (-not (Test-Path -LiteralPath $compilerPath)) { throw '未找到 .NET Framework C# 编译器，请在 Windows x64 上安装 .NET Framework 4.8 后构建。' }
 if (-not $SkipWebBuild) {
     $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
     if (-not $nodeCommand) { throw '构建前端需要 Node.js 20 或更新版本。已生成独立 HTML 时，可添加 -SkipWebBuild。' }
-    & $nodeCommand.Source (Join-Path $projectRoot 'build-standalone.mjs')
+    $webArguments = @((Join-Path $projectRoot 'build-standalone.mjs'))
+    if ($Personal) { $webArguments += '--personal' }
+    & $nodeCommand.Source @webArguments
     if ($LASTEXITCODE -ne 0) { throw '独立版 HTML 构建失败。' }
 }
 if (-not (Test-Path -LiteralPath $standalonePath)) { throw '缺少 简图-SciPlot.html，请先运行 node build-standalone.mjs。' }
@@ -57,7 +62,7 @@ $coreDll = Join-Path $sdkDirectory 'lib/net462/Microsoft.Web.WebView2.Core.dll'
 $formsDll = Join-Path $sdkDirectory 'lib/net462/Microsoft.Web.WebView2.WinForms.dll'
 $executablePath = Join-Path $outputDirectory 'SciPlot.exe'
 $compilerArguments = @(
-    '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/warn:4', '/codepage:65001', '/utf8output',
+    "/define:$edition", '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/warn:4', '/codepage:65001', '/utf8output',
     '/reference:System.dll', '/reference:System.Core.dll', '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll',
     "/reference:$coreDll", "/reference:$formsDll",
     "/win32icon:$(Join-Path $desktopRoot 'sciplot.ico')",
@@ -72,9 +77,25 @@ Copy-Item -LiteralPath $coreDll -Destination $outputDirectory -Force
 Copy-Item -LiteralPath $formsDll -Destination $outputDirectory -Force
 Copy-Item -LiteralPath (Join-Path $sdkDirectory 'runtimes/win-x64/native/WebView2Loader.dll') -Destination $outputDirectory -Force
 Copy-Item -LiteralPath (Join-Path $desktopRoot 'App.config') -Destination (Join-Path $outputDirectory 'SciPlot.exe.config') -Force
-Copy-Item -LiteralPath (Join-Path $desktopRoot 'README.md') -Destination (Join-Path $outputDirectory '使用说明.md') -Force
+$guide = [System.IO.File]::ReadAllText((Join-Path $desktopRoot 'README.md'))
+if ($Personal) {
+    $guide = $guide.Replace('Desktop-v3', 'Paper-v3').Replace('Windows 便携版', '论文版')
+    $guide += "`r`n## 论文版`r`n`r`n论文版另支持本机模板。若在程序目录旁保留了配套的本机图册，可以在「论文模板」里选择「本机原表」打开相应单图或组图。论文版便携包不附带图册。使用 HTML 版时，可用「关联数据目录」手动选取绘图用的 CSV 文件夹。`r`n"
+}
+[System.IO.File]::WriteAllText((Join-Path $outputDirectory '使用说明.md'), $guide, [System.Text.UTF8Encoding]::new($true))
 Copy-Item -LiteralPath $standalonePath -Destination $outputDirectory -Force
-Copy-Item -LiteralPath (Join-Path $projectRoot 'examples') -Destination $outputDirectory -Recurse -Force
+$exampleFiles = @(
+    '01_模拟_多通道电压.sciplot.json','02_模拟_分段采集.sciplot.json',
+    '03_模拟_试验100Hz.csv','04_模拟_模型40Hz.csv','05_模拟_对齐与残差.sciplot.json',
+    '06_模拟_400Hz信号.csv','07_模拟_尖峰和工频处理.sciplot.json','08_模拟_组图.sciplot-board.json',
+    '09_模拟_多通道.npz','10_模拟_工作表.mat','开始使用.md','无表头数据.txt','演示数据.csv','演示数据.xlsx','journal-examples.svg',
+    'sciplot-advanced-qa.png','sciplot-advanced-qa.svg','sciplot-panels-qa.png','sciplot-panels-qa.svg'
+)
+$exampleDir = Join-Path $outputDirectory 'examples'
+New-Item -ItemType Directory -Path $exampleDir -Force | Out-Null
+foreach ($example in $exampleFiles) {
+    Copy-Item -LiteralPath (Join-Path $projectRoot "examples/$example") -Destination $exampleDir -Force
+}
 $licensesDirectory = Join-Path $outputDirectory 'licenses'
 New-Item -ItemType Directory -Path $licensesDirectory -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $sdkDirectory 'LICENSE.txt') -Destination (Join-Path $licensesDirectory 'Microsoft.WebView2.LICENSE.txt') -Force
@@ -82,7 +103,7 @@ Copy-Item -LiteralPath (Join-Path $sdkDirectory 'NOTICE.txt') -Destination (Join
 Copy-Item -LiteralPath (Join-Path $projectRoot 'assets/SHEETJS-LICENSE.txt') -Destination $licensesDirectory -Force
 
 $buildInformation = @{
-    application = '简图 SciPlot'; version = '2.0.0'; architecture = 'x64'; framework = '.NET Framework 4.8'
+    application = '简图 SciPlot'; version = '3.0.0'; edition = $edition; architecture = 'x64'; framework = '.NET Framework 4.8'
     webView2Sdk = $sdkVersion; webView2PackageSha256 = $sdkChecksum
     embeddedHtmlSha256 = (Get-FileHash -LiteralPath $standalonePath -Algorithm SHA256).Hash
     executableSha256 = (Get-FileHash -LiteralPath $executablePath -Algorithm SHA256).Hash
@@ -91,9 +112,23 @@ $buildInformation | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output
 Write-Host "已生成 Windows x64 桌面应用：$executablePath"
 if (-not $NoZip) {
     $zipPath = Join-Path $releaseRoot "$OutputName-x64.zip"
-    Compress-Archive -LiteralPath $outputDirectory -DestinationPath $zipPath -Force
+    # Package listed files only. Any projects saved next to the executable stay on this computer.
+    $files = @(
+        'SciPlot.exe','SciPlot.exe.config','Microsoft.Web.WebView2.Core.dll',
+        'Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','使用说明.md',$standaloneName,'build-info.json',
+        'licenses/Microsoft.WebView2.LICENSE.txt','licenses/Microsoft.WebView2.NOTICE.txt','licenses/SHEETJS-LICENSE.txt'
+    ) + @($exampleFiles | ForEach-Object { "examples/$_" })
+    $zipStream = [IO.File]::Open($zipPath, [IO.FileMode]::Create, [IO.FileAccess]::Write)
+    try {
+        $zip = [IO.Compression.ZipArchive]::new($zipStream,[IO.Compression.ZipArchiveMode]::Create,$true,[Text.Encoding]::UTF8)
+        try {
+            foreach ($file in $files) {
+                $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $outputDirectory $file), "$OutputName/$file")
+            }
+        } finally { $zip.Dispose() }
+    } finally { $zipStream.Dispose() }
     $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash
-    "$zipHash  $OutputName-x64.zip" | Set-Content -LiteralPath (Join-Path $releaseRoot 'SHA256SUMS.txt') -Encoding ASCII
+    "$zipHash  $OutputName-x64.zip" | Set-Content -LiteralPath (Join-Path $releaseRoot "$OutputName-SHA256.txt") -Encoding ASCII
     Write-Host "已打包：$zipPath"
     Write-Host "SHA256: $zipHash"
 }

@@ -31,6 +31,30 @@ test('XLSX inspects sheets and automatically detects Chinese headers', async () 
   assert.deepEqual(selected.dataset.rows, [[2, 7], [3, 8]]);
 });
 
+test('converts formatted Excel date and clock serials and lets users revert to original values',async()=>{
+  const sheet=XLSX.utils.aoa_to_sheet([['时刻','电压'],[45448,2],[45448+1/86400,3],[45448+2/86400,4]]);
+  for(const key of ['A2','A3','A4'])sheet[key].z='yyyy-mm-dd hh:mm:ss.000';
+  const file=fileFromSheets({时钟:sheet});
+  const parsed=await parseSpreadsheet(file);
+  assert.equal(parsed.dataset.timeOrigin,'2024-06-05 00:00:00');
+  assert.deepEqual(parsed.dataset.rows,[[0,2],[1,3],[2,4]]);
+  const native=await parseSpreadsheet(file,{timeMode:'numeric'});
+  assert.equal(native.dataset.rows[0][0],45448);
+  assert.equal(native.dataset.timeOrigin,undefined);
+  assert.deepEqual((await parseSpreadsheet(file)).dataset,parsed.dataset);
+});
+test('clock format wraps midnight, while ambiguous mixed formats stay numeric',async()=>{
+  const sheet=XLSX.utils.aoa_to_sheet([['时刻','电压'],[1-1/86400,2],[0,3],[.25/86400,4]]);
+  for(const key of ['A2','A3','A4'])sheet[key].z='hh:mm:ss.000';
+  const p=await parseSpreadsheet(fileFromSheets({时钟:sheet}));
+  assert.equal(p.dataset.timeOrigin,'23:59:59');
+  assert.deepEqual(p.dataset.rows,[[0,2],[1,3],[1.25,4]]);
+  sheet.A3.z='General';
+  const raw=await parseSpreadsheet(fileFromSheets({时钟:sheet}));
+  assert.equal(raw.dataset.timeOrigin,undefined);
+  assert.ok(raw.dataset.rows[0][0]>.99);
+});
+
 for (const format of ['xls', 'ods']) {
   test(`reads real ${format.toUpperCase()} binary data`, async () => {
     const result = await parseSpreadsheet(fileFromSheets({ Sheet1: [['时间', '数值'], [0, 2.25], [1, 3.5]] }, format));

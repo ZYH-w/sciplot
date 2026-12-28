@@ -12,3 +12,8 @@ desktop/bin/
 release/
 artifacts/
 简图-SciPlot.html
+简图-SciPlot-论文版.html
+*.sciplot.json
+*.sciplot-board.json
+!examples/0?_模拟_*.sciplot.json
+!examples/0?_模拟_*.sciplot-board.json

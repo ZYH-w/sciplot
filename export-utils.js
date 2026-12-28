@@ -1,3 +1,4 @@
+import { renderBoard } from './board-core.js';
 import { renderPlot } from './plot-engine.js';
 import { resolveFigureOptions, addPngDpi, encodeTiffRGB } from './publication-utils.js';
 
@@ -38,7 +39,7 @@ export function downloadBlob(blob, name) {
 
 function makeSvg(state, figure, raster = false) {
   const logicalWidth = 900, logicalHeight = logicalWidth * figure.heightMM / figure.widthMM;
-  const markup = renderPlot({ ...state, figure: { ...(state.figure || {}), ...figure } }, { width: logicalWidth, height: logicalHeight, interactive: false });
+  const markup = state.boardVersion===1?renderBoard(state):renderPlot({ ...state, figure: { ...(state.figure || {}), ...figure } }, { width: logicalWidth, height: logicalHeight, interactive: false, clean:true });
   const documentSvg = new DOMParser().parseFromString(markup, 'image/svg+xml');
   if (documentSvg.querySelector('parsererror')) throw new Error('图形内容无法生成 SVG，请检查图表设置。');
   const root = documentSvg.documentElement;

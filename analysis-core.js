@@ -143,7 +143,7 @@ function qrFit(xs, ys, degree) {
   return { coefficients, center, scale, covarianceBase, predict };
 }
 
-function comparisonMetrics(observed, predicted) {
+export function comparisonMetrics(observed, predicted) {
   const count = observed.length;
   if (!count) throw new Error('没有成对的有效观测与预测数值。');
   const errors = predicted.map((value, index) => value - observed[index]);

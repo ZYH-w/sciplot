@@ -1,3 +1,4 @@
+import {withLocalFigures} from './paper-build.mjs';
 import http from 'node:http';
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -15,7 +16,7 @@ const url = `http://127.0.0.1:${port}`;
 const shouldOpen = process.argv.includes('--open');
 const rootFiles = new Set([
   'index.html', 'app.js', 'style.css', 'styles.css', 'data-core.js',
-  'plot-engine.js', 'excel-import.js', 'export-utils.js', 'data-processing.js',
+  'plot-engine.js', 'paper-templates.js', 'paper-plot.js', 'paper-ui.js', 'grid-legend.js', 'array-numeric.js', 'mat-import.js', 'numpy-import.js', 'array-import.js', 'drag-edit.js', 'replacement-ui.js', 'project-storage.js', 'measurement-core.js', 'measurement-ui.js', 'styles-core.js', 'figure-review.js', 'alignment-ui.js', 'alignment-core.js', 'pipeline.js', 'signal-filters.js', 'board-core.js', 'board-ui.js', 'excel-import.js', 'export-utils.js', 'data-processing.js',
   'processing-ui.js', 'publication-utils.js', 'analysis-core.js', 'analysis-ui.js', 'worksheet-ui.js', 'figure-editor.js', 'batch-core.js', 'batch-ui.js', 'favicon.svg', 'icon.svg',
 ]);
 const mime = {
@@ -61,12 +62,14 @@ const server = http.createServer(async (request, response) => {
       !(rootFiles.has(relative) || (parts[0] === 'assets' && mime[path.extname(relative).toLowerCase()]))) {
     return send(404, 'Not found');
   }
-  const target = path.resolve(root, ...parts);
+  const bundle=process.argv.includes('--standalone')&&relative==='index.html';
+  const target = bundle?path.join(root,process.argv.includes('--personal')?'简图-SciPlot-论文版.html':'简图-SciPlot.html'):path.resolve(root,...parts);
   try {
     const targetReal = await realpath(target);
     const checkRelative = path.relative(rootReal, targetReal);
     if (checkRelative.startsWith('..') || path.isAbsolute(checkRelative)) return send(404, 'Not found');
-    const body = await readFile(targetReal);
+    let body = await readFile(targetReal);
+    if(relative==='paper-templates.js'&&process.argv.includes('--personal'))body=Buffer.from(await withLocalFigures(body.toString('utf8')));
     response.writeHead(200, {
       'Content-Type': mime[path.extname(target).toLowerCase()] || 'application/octet-stream',
       'Content-Length': body.length,

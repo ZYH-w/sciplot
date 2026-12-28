@@ -1,3 +1,4 @@
+import {withLocalFigures} from './paper-build.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -5,10 +6,12 @@ import vm from 'node:vm';
 import { createHash } from 'node:crypto';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const outputName = '简图-SciPlot.html';
-const moduleFiles = ['data-core.js', 'plot-engine.js', 'excel-import.js', 'export-utils.js', 'data-processing.js', 'processing-ui.js', 'publication-utils.js', 'analysis-core.js', 'analysis-ui.js', 'worksheet-ui.js', 'figure-editor.js', 'batch-core.js', 'batch-ui.js', 'app.js'];
+const personal = process.argv.includes('--personal');
+const outputName = personal?'简图-SciPlot-论文版.html':'简图-SciPlot.html';
+const moduleFiles = ['data-core.js', 'paper-templates.js', 'paper-plot.js', 'paper-ui.js', 'grid-legend.js', 'array-numeric.js', 'mat-import.js', 'numpy-import.js', 'array-import.js', 'drag-edit.js', 'replacement-ui.js', 'project-storage.js', 'measurement-core.js', 'measurement-ui.js', 'styles-core.js', 'figure-review.js', 'alignment-ui.js', 'alignment-core.js', 'pipeline.js', 'signal-filters.js', 'board-core.js', 'board-ui.js', 'plot-engine.js', 'excel-import.js', 'export-utils.js', 'data-processing.js', 'processing-ui.js', 'publication-utils.js', 'analysis-core.js', 'analysis-ui.js', 'worksheet-ui.js', 'figure-editor.js', 'batch-core.js', 'batch-ui.js', 'app.js'];
 const assetFiles = ['index.html', 'style.css', 'favicon.svg', 'assets/xlsx.full.min.js', 'assets/SHEETJS-LICENSE.txt'];
 const sources = new Map(await Promise.all([...moduleFiles, ...assetFiles].map(async name => [name, await readFile(path.join(root, name), 'utf8')])));
+if(personal)sources.set('paper-templates.js',await withLocalFigures(sources.get('paper-templates.js')));
 const moduleInfo = new Map();
 const identifier = /^[$A-Z_a-z][$\w]*$/;
 
