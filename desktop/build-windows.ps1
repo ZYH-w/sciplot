@@ -103,7 +103,7 @@ Copy-Item -LiteralPath (Join-Path $sdkDirectory 'NOTICE.txt') -Destination (Join
 Copy-Item -LiteralPath (Join-Path $projectRoot 'assets/SHEETJS-LICENSE.txt') -Destination $licensesDirectory -Force
 
 $buildInformation = @{
-    application = '简图 SciPlot'; version = '3.0.0'; edition = $edition; architecture = 'x64'; framework = '.NET Framework 4.8'
+    application = '简图 SciPlot'; version = '3.0.1'; edition = $edition; architecture = 'x64'; framework = '.NET Framework 4.8'
     webView2Sdk = $sdkVersion; webView2PackageSha256 = $sdkChecksum
     embeddedHtmlSha256 = (Get-FileHash -LiteralPath $standalonePath -Algorithm SHA256).Hash
     executableSha256 = (Get-FileHash -LiteralPath $executablePath -Algorithm SHA256).Hash

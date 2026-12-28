@@ -2,7 +2,7 @@
 
 把实验表格变成能继续编辑、能复用的论文图。适合处理时间序列、比较实测与模型、把同一组实验按统一版式出图。数据处理、绘图与导出都在本机完成，无需账号。
 
-**[下载 Windows x64 便携包](https://github.com/ZYH-w/sciplot/releases/download/v3.0.0/SciPlot-Windows-v3-x64.zip)**　·　[下载离线网页版](https://github.com/ZYH-w/sciplot/releases/download/v3.0.0/SciPlot-standalone.html)　·　[十个示例的使用步骤](examples/开始使用.md)　·　[查看版本记录](https://github.com/ZYH-w/sciplot/releases)
+**[下载 Windows x64 便携包](https://github.com/ZYH-w/sciplot/releases/latest/download/SciPlot-Windows-v3-x64.zip)**　·　[下载离线网页版](https://github.com/ZYH-w/sciplot/releases/latest/download/SciPlot-standalone.html)　·　[十个示例的使用步骤](examples/开始使用.md)　·　[查看版本记录](https://github.com/ZYH-w/sciplot/releases)
 
 ![多通道电压和分段采集图，两图均为模拟数据](examples/journal-examples.svg)
 

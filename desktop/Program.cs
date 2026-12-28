@@ -14,8 +14,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("简图 SciPlot")]
 [assembly: AssemblyDescription("本地科研绘图与数据处理工作台")]
 [assembly: AssemblyProduct("SciPlot")]
-[assembly: AssemblyVersion("3.0.0.0")]
-[assembly: AssemblyFileVersion("3.0.0.0")]
+[assembly: AssemblyVersion("3.0.1.0")]
+[assembly: AssemblyFileVersion("3.0.1.0")]
 
 namespace SciPlot.Desktop
 {
@@ -25,7 +25,7 @@ namespace SciPlot.Desktop
         internal const string WindowTitle = "简图 SciPlot 3.0 · 论文版";
         internal const string Edition = "Paper-v3";
 #else
-        internal const string WindowTitle = "简图 SciPlot 3.0 · 科研绘图与数据处理";
+        internal const string WindowTitle = "简图 SciPlot 3.0.1 · 科研绘图与数据处理";
         internal const string Edition = "Desktop-v3";
 #endif
 
